@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.rizzo.bikeweather</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>/Users/rizzo/Library/CloudStorage/GoogleDrive-mrr318@gmail.com/My Drive/bike_weather_app/bike_weather_checker.py</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/rizzo/Library/CloudStorage/GoogleDrive-mrr318@gmail.com/My Drive/bike_weather_app</string>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>6</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/rizzo/Library/Logs/bikeweather.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/rizzo/Library/Logs/bikeweather_error.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>
