@@ -220,7 +220,7 @@ def analyze_biking_conditions(weather_data):
     return suitable_windows
 
 def check_calendar_conflicts(service, biking_windows):
-    """Cross-check biking windows with calendar events."""
+    """Cross-check biking windows with calendar events and suggest optimal ride times."""
     if not service:
         return biking_windows
 
@@ -232,12 +232,14 @@ def check_calendar_conflicts(service, biking_windows):
         events = get_calendar_events(service, start_of_day, end_of_day)
         day['events'] = []
         day['conflicts'] = []
+        day['suggested_ride_times'] = []
 
+        # Parse calendar events into busy periods
+        busy_periods = []
         for event in events:
             start = event.get('start', {})
             end = event.get('end', {})
 
-            # Handle all-day events
             if 'date' in start:
                 event_start = datetime.strptime(start['date'], '%Y-%m-%d')
                 event_end = datetime.strptime(end['date'], '%Y-%m-%d')
@@ -245,7 +247,6 @@ def check_calendar_conflicts(service, biking_windows):
             else:
                 event_start = datetime.fromisoformat(start.get('dateTime', '').replace('Z', '+00:00'))
                 event_end = datetime.fromisoformat(end.get('dateTime', '').replace('Z', '+00:00'))
-                # Convert to local time (naive)
                 event_start = event_start.replace(tzinfo=None)
                 event_end = event_end.replace(tzinfo=None)
                 is_all_day = False
@@ -258,26 +259,73 @@ def check_calendar_conflicts(service, biking_windows):
             }
             day['events'].append(event_info)
 
-            # Check for conflicts with suitable biking windows
-            for window in day['windows']:
-                if window['is_suitable']:
-                    window_time = window['datetime']
+            if is_all_day:
+                busy_periods.append((0, 24, event_info['summary']))
+            else:
+                busy_periods.append((event_start.hour + event_start.minute/60,
+                                    event_end.hour + event_end.minute/60,
+                                    event_info['summary']))
 
-                    if is_all_day:
-                        # All-day event conflicts with entire day
-                        if not any(c['window_time'] == window['time'] for c in day['conflicts']):
-                            day['conflicts'].append({
-                                'window_time': window['time'],
-                                'event': event_info['summary'],
-                                'suggestion': f"Consider rescheduling '{event_info['summary']}' to make time for a ride"
-                            })
-                    elif event_start.hour <= window['hour'] < event_end.hour:
+        # Check each suitable window for conflicts
+        for window in day['windows']:
+            if window['is_suitable']:
+                window_hour = window['hour']
+                is_free = True
+                blocking_event = None
+
+                for busy_start, busy_end, event_name in busy_periods:
+                    if busy_start <= window_hour < busy_end:
+                        is_free = False
+                        blocking_event = event_name
                         day['conflicts'].append({
                             'window_time': window['time'],
-                            'event': event_info['summary'],
-                            'event_time': f"{event_start.strftime('%I:%M %p')} - {event_end.strftime('%I:%M %p')}",
-                            'suggestion': f"'{event_info['summary']}' conflicts with good biking weather at {window['time']}. Consider rescheduling!"
+                            'event': event_name,
+                            'suggestion': f"'{event_name}' blocks {window['time']}"
                         })
+                        break
+
+                window['is_free'] = is_free
+                if is_free:
+                    day['suggested_ride_times'].append(window)
+
+        # Generate ride recommendation
+        if day['suggested_ride_times']:
+            free_windows = sorted(day['suggested_ride_times'], key=lambda w: w['hour'])
+
+            # Find the best continuous window
+            best_start = free_windows[0]['hour']
+            best_end = free_windows[0]['hour'] + 1
+            best_temp = free_windows[0]['feels_like']
+
+            current_start = best_start
+            current_end = best_start + 1
+
+            for i, w in enumerate(free_windows[1:], 1):
+                if w['hour'] <= current_end + 2:  # Allow 3-hour gaps (weather data interval)
+                    current_end = w['hour'] + 1
+                    best_temp = max(best_temp, w['feels_like'])
+                else:
+                    if current_end - current_start > best_end - best_start:
+                        best_start, best_end = current_start, current_end
+                    current_start = w['hour']
+                    current_end = w['hour'] + 1
+
+            if current_end - current_start > best_end - best_start:
+                best_start, best_end = current_start, current_end
+
+            start_time = datetime.strptime(f"{best_start}:00", "%H:%M").strftime("%I:%M %p").lstrip("0")
+            end_time = datetime.strptime(f"{min(best_end + 2, 19)}:00", "%H:%M").strftime("%I:%M %p").lstrip("0")
+
+            day['ride_recommendation'] = {
+                'start': start_time,
+                'end': end_time,
+                'best_temp': best_temp,
+                'message': f"Ride between {start_time} - {end_time} ({best_temp}°F)"
+            }
+        elif day['has_suitable_time'] and day['conflicts']:
+            day['ride_recommendation'] = {
+                'message': "Good weather available but your calendar is full. Consider rescheduling!"
+            }
 
     return biking_windows
 
@@ -447,24 +495,50 @@ def generate_email_report(biking_windows, travel_destinations=None):
 
         if day['has_suitable_time']:
             good_days.append(day['day_name'])
-            html += f'<p class="suitable">✅ {day["suitable_count"]} suitable time slot(s) for riding!</p>'
+
+            # Show ride recommendation prominently
+            if 'ride_recommendation' in day and 'start' in day.get('ride_recommendation', {}):
+                rec = day['ride_recommendation']
+                html += f"""
+                <div style="background: #d4edda; border: 2px solid #28a745; border-radius: 8px; padding: 12px; margin: 10px 0;">
+                    <strong style="color: #155724; font-size: 16px;">🚴 Suggested Ride Time:</strong><br>
+                    <span style="font-size: 20px; color: #155724;"><strong>{rec['start']} - {rec['end']}</strong></span>
+                    <span style="color: #155724;">({rec['best_temp']}°F, calendar is free!)</span>
+                </div>
+                """
+            elif 'ride_recommendation' in day:
+                rec = day['ride_recommendation']
+                html += f"""
+                <div style="background: #fff3cd; border: 2px solid #ffc107; border-radius: 8px; padding: 12px; margin: 10px 0;">
+                    <strong style="color: #856404;">⚠️ {rec['message']}</strong>
+                </div>
+                """
+
+            html += f'<p class="suitable">Weather windows ({day["suitable_count"]} slots):</p>'
 
             for window in day['windows']:
                 if window['is_suitable']:
                     precip_info = f" 🌧️ {window['precip_type']}" if window['has_precip'] else ""
+                    is_free = window.get('is_free', True)
+                    status = "✓ Free" if is_free else "✗ Busy"
+                    status_color = "#27ae60" if is_free else "#e74c3c"
                     html += f"""
-                    <div class="window good">
+                    <div class="window {'good' if is_free else 'bad'}">
                         <strong>{window['time']}</strong> -
-                        <span class="temp">{window['feels_like']}°F</span> feels like
+                        <span class="temp">{window['feels_like']}°F</span>
                         {precip_info} ({window['weather']})
+                        <span style="float: right; color: {status_color}; font-weight: bold;">{status}</span>
                     </div>
                     """
 
-            # Show conflicts
+            # Show conflicts summary
             if conflicts:
-                html += '<div class="conflict"><span class="conflict-icon">📅</span> <strong>Calendar Conflicts:</strong><ul>'
+                html += '<div class="conflict"><span class="conflict-icon">📅</span> <strong>Blocked times:</strong><ul>'
+                seen = set()
                 for conflict in conflicts:
-                    html += f"<li>{conflict['suggestion']}</li>"
+                    if conflict['suggestion'] not in seen:
+                        html += f"<li>{conflict['suggestion']}</li>"
+                        seen.add(conflict['suggestion'])
                 html += '</ul></div>'
         else:
             html += '<p class="unsuitable">❌ No suitable biking weather this day</p>'
