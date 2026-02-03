@@ -1,6 +1,6 @@
 # 🚴 Bike Weather Checker
 
-Daily email alerts for suitable biking conditions in Eastchester, NY with Google Calendar conflict detection.
+Daily email alerts for suitable biking conditions near you, with Google Calendar integration so you can cancel those meetings and get outside.
 
 ## Features
 
